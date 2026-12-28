@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>遞歸宇宙</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#111;font-family:system-ui,"Microsoft JhengHei",sans-serif}header{padding:12px 16px;border-bottom:1px solid #ddd;display:flex;gap:16px;align-items:center;flex-wrap:wrap}h1{font-size:20px;margin:0}#stats{font-size:14px;color:#333}main{max-width:1100px;margin:auto;padding:12px}canvas{display:block;width:100%;height:min(68vh,650px);border:1px solid #bbb;background:white;touch-action:none}.controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;align-items:center}button{background:#111;color:#fff;border:0;border-radius:7px;padding:10px 16px;font-size:15px;cursor:pointer}button.secondary{background:#eee;color:#111}.help{font-size:13px;color:#555;line-height:1.6}#overlay{display:none;position:fixed;inset:0;background:#ffffffdf;align-items:center;justify-content:center;text-align:center}#overlay .panel{background:white;border:1px solid #aaa;border-radius:12px;padding:24px;max-width:360px}
+/* v0.9.4：Android WebView 強制顯示觸控搖桿，避免裝置媒體查詢未命中 */
+html,body{width:100%;height:100%;}
+body{overflow:hidden;}
+main{padding:6px;}
+canvas{height:calc(100dvh - 150px);max-height:none;}
+.controls{display:none !important;}
+#touchControls{display:flex !important;}
+/* 手機觸控操作層：左側類比搖桿，右側 1/2/3 功能鍵 */
+#touchControls{display:none;position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));padding:0 18px;justify-content:space-between;align-items:flex-end;z-index:20;pointer-events:none;user-select:none;-webkit-user-select:none}
+#touchControls .pad,#touchControls .actions{pointer-events:auto;display:grid;gap:8px}
+#touchControls .pad{width:150px;height:150px;display:block;position:relative;border-radius:50%;border:2px solid #777;background:radial-gradient(circle,#e9e9e9 0 28%,#c9c9c9 29% 100%);box-shadow:inset 0 2px 8px #0003;touch-action:none}
+#touchControls .pad:before{content:"";position:absolute;inset:18px;border:1px dashed #7778;border-radius:50%}
+#touchControls .stick{position:absolute;left:50%;top:50%;width:62px;height:62px;transform:translate(-50%,-50%);border-radius:50%;background:linear-gradient(145deg,#555,#171717);border:2px solid #eee;box-shadow:0 3px 8px #0007;pointer-events:none}
+#touchControls .pad-label{position:absolute;left:0;right:0;bottom:-23px;text-align:center;color:#555;font-size:12px}
+#touchControls .actions{grid-template-columns:repeat(3,minmax(58px,72px));align-items:end}
+#touchControls .actions button{padding:13px 5px;font-weight:700;background:#111e;border:1px solid #fff8;touch-action:manipulation}
+#touchControls button:active{background:#555}
+@media (pointer:coarse), (max-width:900px){body{overflow:hidden}header{padding:6px 12px}main{padding:6px}canvas{height:calc(100dvh - 150px);max-height:none}.controls{margin:5px 0}.help{display:none}#touchControls{display:flex}}
+/* v0.9.5 FIX: final override wins over the later #touchControls{display:none} rule. */
+#touchControls{display:flex !important;position:fixed !important;left:0;right:0;bottom:12px;justify-content:space-between;align-items:flex-end;z-index:9999;pointer-events:none;padding:0 18px;}
+#touchControls .pad,#touchControls .actions{pointer-events:auto;}
+#touchControls .pad{display:block;width:150px;height:150px;flex:0 0 150px;}
+#touchControls .actions{display:grid;grid-template-columns:repeat(3,minmax(58px,72px));}
+@media (max-height:420px){#touchControls .pad{width:118px;height:118px;flex-basis:118px;}#touchControls .actions button{padding:8px 4px;}}
+</style></head><body>
+<header><h1>遞歸宇宙</h1><div id="stats"></div></header><main>
+<canvas id="game" width="1000" height="620"></canvas>
+<div class="controls"><button onclick="act(1)">1 增殖</button><button onclick="act(2)">2 衝突</button><button onclick="act(3)">3 調和</button><button class="secondary" onclick="restart()">重新開始</button></div>
+<div class="help">移動：方向鍵或 WASD。行動：1 增殖、2 衝突、3 調和。行動者會從自身作用範圍內隨機選取目標。非我也以自身為參照自主行動，因此可能把玩家自我選為非我目標並吞併。若自我被吞併，本輪單人遊戲立即結束。</div>
+<div id="touchControls" aria-label="手機觸控操作">
+  <div class="pad" id="joystick" aria-label="方向搖桿">
+    <div class="stick" id="joystickKnob"></div>
+    <div class="pad-label">方向搖桿</div>
+  </div>
+  <div class="actions" aria-label="功能鍵">
+    <button type="button" data-action="1">1<br>增殖</button>
+    <button type="button" data-action="2">2<br>衝突</button>
+    <button type="button" data-action="3">3<br>調和</button>
+  </div>
+</div>
+</main><div id="overlay"><div class="panel"><h2 id="endTitle">本輪遊戲結束</h2><p id="endMessage">自我已低於存在閾值。</p><button onclick="restart()">重新開始</button></div></div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');let player,others,keys={},ended=false,last=0,aiElapsed=0,pendingPlayerAction=null;const threshold=3;const radius=m=>9+Math.sqrt(Math.max(0,m))*3.1;const rand=(a,b)=>a+Math.random()*(b-a);
+function ball(x,y,m){return{x,y,m,vx:rand(-45,45),vy:rand(-45,45)}}
+function restart(){pendingPlayerAction=null;player=ball(500,310,8);others=[];for(let i=0;i<5;i++)others.push(ball(rand(80,920),rand(80,540),Math.floor(rand(3,6))));ended=false;document.getElementById('overlay').style.display='none';updateStats()}
+function updateStats(){document.getElementById('stats').textContent=`自我質量：${player?player.m:'已被吞併'}　｜　存在閾值：${threshold}　｜　非我：${others.length}`}
+function inRange(actor,target){return Math.hypot(target.x-actor.x,target.y-actor.y)<=2*radius(actor.m)+radius(target.m)}
+// 每個行動者都以自身作為參照：AI 的非我目標可以包含玩家自我。
+function chooseTarget(actor){
+  const candidates=others.filter(b=>b!==actor&&b.m>=threshold);
+  if(actor!==player&&player.m>=threshold)candidates.push(player);
+  const reachable=candidates.filter(b=>inRange(actor,b));
+  return reachable.length?reachable[Math.floor(Math.random()*reachable.length)]:null;
+}
+function finishGame(title,message){
+  ended=true;
+  document.getElementById('endTitle').textContent=title;
+  document.getElementById('endMessage').textContent=message;
+  document.getElementById('overlay').style.display='flex';
+  updateStats();
+}
+function performAction(type,actor,target){
+  if(type===1){
+    actor.m+=target.m-1;
+    if(target===player&&actor!==player){
+      player=null;finishGame('自我已被非我吞併',`非我完成增殖。玩家自我已消失；吞併者的新質量為 ${actor.m}。`);
+    }else{
+      others=others.filter(b=>b!==target);
+    }
+  }else if(type===2){
+    actor.m-=1;
+    others.push(ball(target.x+rand(-35,35),target.y+rand(-35,35),3));
+  }else{
+    actor.m++;
+    target.m++;
+  }
+  if(actor===player&&player&&player.m<threshold)finishGame('自我已低於存在閾值','本輪遊戲結束。');
+  others=others.filter(b=>b.m>=threshold);
+  updateStats();
+}
+// 玩家行動採用非阻塞重試：沒有可作用目標時保留行動，隨遊戲每幀再次尋找，不直接 return 丟棄。
+function act(type,actor=player){
+  if(ended||!actor||actor.m<threshold)return;
+  if(actor===player){pendingPlayerAction=type;tryPendingPlayerAction();}
+  else tryActorAction(type,actor);
+}
+function tryPendingPlayerAction(){
+  if(ended||pendingPlayerAction===null||!player)return;
+  const target=chooseTarget(player);
+  if(!target)return;
+  const type=pendingPlayerAction;pendingPlayerAction=null;
+  performAction(type,player,target);
+}
+function tryActorAction(type,actor){
+  if(ended||!actor||actor.m<threshold)return;
+  const target=chooseTarget(actor);
+  if(!target)return;
+  performAction(type,actor,target);
+}
+function aiAction(actor){
+  const target=chooseTarget(actor);if(!target)return;
+  const type=1+Math.floor(Math.random()*3);
+  if(type===1){
+    actor.m+=target.m-1;
+    if(target===player){
+      player=null;
+      finishGame('自我已被非我吞併',`非我完成增殖。玩家自我已消失；吞併者的新質量為 ${actor.m}。`);
+    }else{
+      others=others.filter(b=>b!==target);
+    }
+  }else if(type===2){
+    actor.m--;
+    others.push(ball(target.x+rand(-30,30),target.y+rand(-30,30),3));
+  }else{
+    actor.m++;
+    target.m++;
+  }
+}
+function drawBall(b,isPlayer=false){const r=radius(b.m);ctx.beginPath();ctx.arc(b.x,b.y,r,0,Math.PI*2);ctx.fillStyle='#000';ctx.fill();ctx.fillStyle='#fff';ctx.font=`bold ${Math.max(10,Math.min(16,r))}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(b.m,b.x,b.y);if(isPlayer){ctx.beginPath();ctx.arc(b.x,b.y,2*radius(b.m)+radius(3),0,Math.PI*2);ctx.strokeStyle='#aaa';ctx.setLineDash([4,6]);ctx.stroke();ctx.setLineDash([])}}
+function frame(t){const dt=Math.min(.04,(t-last)/1000||0);last=t;if(!ended){tryPendingPlayerAction();let dx=0,dy=0;if(keys.ArrowLeft||keys.a)dx--;if(keys.ArrowRight||keys.d)dx++;if(keys.ArrowUp||keys.w)dy--;if(keys.ArrowDown||keys.s)dy++;const len=Math.hypot(dx,dy)||1;player.x+=dx/len*210*dt;player.y+=dy/len*210*dt;player.x=Math.max(radius(player.m),Math.min(canvas.width-radius(player.m),player.x));player.y=Math.max(radius(player.m),Math.min(canvas.height-radius(player.m),player.y));for(const b of others){b.x+=b.vx*dt;b.y+=b.vy*dt;if(b.x<radius(b.m)||b.x>canvas.width-radius(b.m))b.vx*=-1;if(b.y<radius(b.m)||b.y>canvas.height-radius(b.m))b.vy*=-1;if(Math.random()<dt*.35){b.vx=rand(-55,55);b.vy=rand(-55,55)}}aiElapsed+=dt;if(aiElapsed>1.6){aiElapsed=0;for(const b of [...others]){if(ended)break;if(others.includes(b)&&Math.random()<.45)aiAction(b)}others=others.filter(b=>b.m>=threshold)}updateStats()}ctx.clearRect(0,0,canvas.width,canvas.height);for(const b of others)drawBall(b);if(player)drawBall(player,true);requestAnimationFrame(frame)}
+window.addEventListener('keydown',e=>{keys[e.key]=true;if(['1','2','3'].includes(e.key)){e.preventDefault();act(Number(e.key))}});window.addEventListener('keyup',e=>keys[e.key]=false);
+// 左側類比搖桿：手指推動方向決定移動方向，放開立即停止；右側功能鍵沿用原版 act(type)。
+const touchControls=document.getElementById('touchControls');
+const joystick=document.getElementById('joystick'), knob=document.getElementById('joystickKnob');
+let joyPointer=null;
+function resetJoystick(){joyPointer=null;keys.ArrowUp=keys.ArrowDown=keys.ArrowLeft=keys.ArrowRight=false;knob.style.left='50%';knob.style.top='50%';}
+function moveJoystick(e){
+  const r=joystick.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+  let dx=e.clientX-cx, dy=e.clientY-cy; const max=43, len=Math.hypot(dx,dy)||1;
+  if(len>max){dx=dx/len*max;dy=dy/len*max;}
+  knob.style.left=`calc(50% + ${dx}px)`;knob.style.top=`calc(50% + ${dy}px)`;
+  const dead=11; keys.ArrowLeft=dx < -dead;keys.ArrowRight=dx > dead;keys.ArrowUp=dy < -dead;keys.ArrowDown=dy > dead;
+}
+joystick.addEventListener('pointerdown',e=>{e.preventDefault();joyPointer=e.pointerId;try{joystick.setPointerCapture(e.pointerId)}catch(_){}moveJoystick(e)});
+joystick.addEventListener('pointermove',e=>{if(e.pointerId===joyPointer){e.preventDefault();moveJoystick(e)}});
+joystick.addEventListener('pointerup',e=>{if(e.pointerId===joyPointer)resetJoystick()});
+joystick.addEventListener('pointercancel',resetJoystick);joystick.addEventListener('lostpointercapture',resetJoystick);
+joystick.addEventListener('contextmenu',e=>e.preventDefault());
+touchControls.querySelectorAll('[data-action]').forEach(btn=>btn.addEventListener('click',e=>{e.preventDefault();act(Number(btn.dataset.action))}));
+window.addEventListener('blur',()=>{keys={}});restart();
+requestAnimationFrame(frame);
+</script></body></html>
