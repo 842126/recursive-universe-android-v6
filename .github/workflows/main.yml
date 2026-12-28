@@ -61,11 +61,11 @@ jobs:
         run: |
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.842126.recursiveuniverse",
+            "appId": "com.a842126.recursiveuniverse",
             "appName": "Recursive Universe",
             "webDir": "www"
           }
-          EOF
+          EOF 
 
       - name: Add Android platform
         run: npx cap add android
