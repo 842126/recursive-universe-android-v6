@@ -57,16 +57,14 @@ jobs:
           npm install @capacitor/core@^8 @capacitor/android@^8
           npm install --save-dev @capacitor/cli@^8
 
+  
       - name: Create Capacitor config
         run: |
-          cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.a842126.recursiveuniverse",
-            "appName": "Recursive Universe",
-            "webDir": "www"
-          }
-          EOF 
+          npx cap init "Recursive Universe" "com.a842126.recursiveuniverse" --web-dir www
 
+          echo "Checking Capacitor configuration:"
+          cat capacitor.config.ts
+          
       - name: Add Android platform
         run: npx cap add android
 
