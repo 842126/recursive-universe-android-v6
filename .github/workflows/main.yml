@@ -63,7 +63,7 @@ jobs:
           npx cap init "Recursive Universe" "com.a842126.recursiveuniverse" --web-dir www
 
           echo "Checking Capacitor configuration:"
-          cat capacitor.config.ts
+          cat capacitor.config.json
           
       - name: Add Android platform
         run: npx cap add android
